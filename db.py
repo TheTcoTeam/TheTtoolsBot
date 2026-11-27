@@ -35,6 +35,11 @@ def init_db() -> None:
                 metric TEXT PRIMARY KEY,
                 count INTEGER NOT NULL DEFAULT 0
             );
+            CREATE TABLE IF NOT EXISTS user_prefs (
+                chat_id INTEGER PRIMARY KEY,
+                lang TEXT NOT NULL,
+                updated_at INTEGER NOT NULL
+            );
             """
         )
 
@@ -79,6 +84,23 @@ def get_user_mode(chat_id: int) -> str:
     with _connect() as conn:
         row = conn.execute("SELECT mode FROM user_states WHERE chat_id = ?", (chat_id,)).fetchone()
         return row["mode"] if row else ""
+
+
+def set_user_lang(chat_id: int, lang: str) -> None:
+    with _connect() as conn:
+        conn.execute(
+            """
+            INSERT INTO user_prefs (chat_id, lang, updated_at) VALUES (?, ?, ?)
+            ON CONFLICT(chat_id) DO UPDATE SET lang = excluded.lang, updated_at = excluded.updated_at
+            """,
+            (chat_id, lang, int(time.time())),
+        )
+
+
+def get_user_lang(chat_id: int) -> Optional[str]:
+    with _connect() as conn:
+        row = conn.execute("SELECT lang FROM user_prefs WHERE chat_id = ?", (chat_id,)).fetchone()
+        return row["lang"] if row else None
 
 
 def save_mail_account(chat_id: int, address: str, password: str, token: str, account_id: str) -> None:
