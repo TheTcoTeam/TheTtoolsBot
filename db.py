@@ -1,15 +1,25 @@
 """Lightweight SQLite persistence for temp-mail accounts, user modes, and stats."""
 
+from contextlib import contextmanager
+import secrets
 import sqlite3
 import time
 from typing import Optional
 from config import DB_PATH
 
 
-def _connect() -> sqlite3.Connection:
+@contextmanager
+def _connect():
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
-    return conn
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
 
 
 def init_db() -> None:
@@ -39,6 +49,12 @@ def init_db() -> None:
                 chat_id INTEGER PRIMARY KEY,
                 lang TEXT NOT NULL,
                 updated_at INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS secret_notes (
+                token TEXT PRIMARY KEY,
+                creator_chat_id INTEGER NOT NULL,
+                content TEXT NOT NULL,
+                created_at INTEGER NOT NULL
             );
             """
         )
@@ -101,6 +117,28 @@ def get_user_lang(chat_id: int) -> Optional[str]:
     with _connect() as conn:
         row = conn.execute("SELECT lang FROM user_prefs WHERE chat_id = ?", (chat_id,)).fetchone()
         return row["lang"] if row else None
+
+
+def create_secret_note(creator_chat_id: int, content: str) -> str:
+    token = secrets.token_urlsafe(12)
+    with _connect() as conn:
+        conn.execute(
+            "INSERT INTO secret_notes (token, creator_chat_id, content, created_at) VALUES (?, ?, ?, ?)",
+            (token, creator_chat_id, content, int(time.time())),
+        )
+    return token
+
+
+def consume_secret_note(token: str) -> Optional[str]:
+    with _connect() as conn:
+        row = conn.execute(
+            "SELECT content FROM secret_notes WHERE token = ?",
+            (token,),
+        ).fetchone()
+        if not row:
+            return None
+        conn.execute("DELETE FROM secret_notes WHERE token = ?", (token,))
+        return row["content"]
 
 
 def save_mail_account(chat_id: int, address: str, password: str, token: str, account_id: str) -> None:

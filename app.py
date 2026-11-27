@@ -42,7 +42,14 @@ async def lifespan(app: FastAPI):
             BotCommand("wifi", "Generate a Wi-Fi QR code"),
             BotCommand("clean", "Unshorten & strip link trackers"),
             BotCommand("pass", "Generate an auto-deleting password"),
+            BotCommand("secret", "Create a burn-after-reading note"),
+            BotCommand("rate", "Convert fiat & crypto currencies"),
             BotCommand("recon", "Public DNS, Geo/ASN & header recon"),
+            BotCommand("ssl", "Inspect SSL cert & crt.sh subdomains"),
+            BotCommand("emailcheck", "Check MX, SPF, DMARC & disposable"),
+            BotCommand("hash", "Compute MD5/SHA hashes"),
+            BotCommand("jwt", "Decode a JWT token"),
+            BotCommand("b64", "Base64 encode/decode"),
             BotCommand("help", "Show all commands"),
         ]
     )

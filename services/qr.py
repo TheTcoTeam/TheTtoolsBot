@@ -16,7 +16,7 @@ def generate_qr_png(
         version=None,
         error_correction=qrcode.constants.ERROR_CORRECT_M,
         box_size=10,
-        border=3,
+        border=4,
     )
     qr.add_data(data)
     qr.make(fit=True)
@@ -58,18 +58,24 @@ def decode_qr_from_bytes(image_bytes: bytes) -> list[str]:
         return []
 
     detector = cv2.QRCodeDetector()
-    results: list[str] = []
+    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
 
-    try:
-        ok, decoded_info, _, _ = detector.detectAndDecodeMulti(img)
-        if ok and decoded_info:
-            results = [item for item in decoded_info if item]
-    except Exception:
-        results = []
+    candidates = [img, gray]
+    for scale in (0.5, 0.75, 2.0):
+        interp = cv2.INTER_AREA if scale < 1.0 else cv2.INTER_LINEAR
+        candidates.append(cv2.resize(gray, None, fx=scale, fy=scale, interpolation=interp))
 
-    if not results:
-        data, _, _ = detector.detectAndDecode(img)
+    for candidate in candidates:
+        data, _, _ = detector.detectAndDecode(candidate)
         if data:
-            results = [data]
+            return [data]
+        try:
+            ok, decoded_info, _, _ = detector.detectAndDecodeMulti(candidate)
+            if ok and decoded_info:
+                found = [item for item in decoded_info if item]
+                if found:
+                    return found
+        except Exception:
+            pass
 
-    return results
+    return []

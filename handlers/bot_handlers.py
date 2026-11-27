@@ -3,6 +3,7 @@
 import asyncio
 import html
 from io import BytesIO
+import json
 from telegram import (
     InlineKeyboardButton,
     InlineKeyboardMarkup,
@@ -24,7 +25,7 @@ from telegram.ext import (
 import config
 import db
 from i18n import LANG_LABELS, SUPPORTED_LANGS, t
-from services import osint_web, privacy, qr, tempmail
+from services import dev_tools, osint_web, pdf_tools, privacy, qr, rates, tempmail
 
 
 def _esc(text: str) -> str:
@@ -63,8 +64,16 @@ def _main_menu_keyboard(lang: str) -> InlineKeyboardMarkup:
                 InlineKeyboardButton(t(lang, "btn_pass"), callback_data="menu_pass"),
             ],
             [
+                InlineKeyboardButton(t(lang, "btn_secret"), callback_data="menu_secret"),
+                InlineKeyboardButton(t(lang, "btn_rate"), callback_data="menu_rate"),
+            ],
+            [
                 InlineKeyboardButton(t(lang, "btn_recon"), callback_data="menu_recon"),
-                InlineKeyboardButton(t(lang, "btn_exif"), callback_data="menu_exif"),
+                InlineKeyboardButton(t(lang, "btn_ssl"), callback_data="menu_ssl"),
+            ],
+            [
+                InlineKeyboardButton(t(lang, "btn_emailcheck"), callback_data="menu_emailcheck"),
+                InlineKeyboardButton(t(lang, "btn_devtools"), callback_data="menu_devtools"),
             ],
             [
                 InlineKeyboardButton(t(lang, "btn_settings"), callback_data="menu_settings"),
@@ -98,10 +107,51 @@ def _mail_keyboard(lang: str, has_active: bool = True) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(rows)
 
 
+def _devtools_keyboard(lang: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton(t(lang, "btn_hash"), callback_data="dev_hash"),
+                InlineKeyboardButton(t(lang, "btn_jwt"), callback_data="dev_jwt"),
+            ],
+            [
+                InlineKeyboardButton(t(lang, "btn_b64_enc"), callback_data="dev_b64_enc"),
+                InlineKeyboardButton(t(lang, "btn_b64_dec"), callback_data="dev_b64_dec"),
+            ],
+            [
+                InlineKeyboardButton(t(lang, "btn_pdf"), callback_data="dev_pdf"),
+                InlineKeyboardButton(t(lang, "btn_exif"), callback_data="menu_exif"),
+            ],
+            [
+                InlineKeyboardButton(t(lang, "btn_forward_info"), callback_data="dev_forward"),
+                InlineKeyboardButton(t(lang, "btn_home"), callback_data="menu_home"),
+            ],
+        ]
+    )
+
+
 async def start_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     chat_id = update.effective_chat.id
     db.set_user_mode(chat_id, "")
     db.increment_stat("start_commands")
+
+    # Handle burn-after-reading secret deep links: /start sec_<token>
+    if context.args and context.args[0].startswith("sec_"):
+        token = context.args[0][4:]
+        lang = _lang(chat_id)
+        db.increment_stat("secrets_opened")
+        content = db.consume_secret_note(token)
+        if content is not None:
+            await update.message.reply_text(
+                t(lang, "secret_opened", content=_esc(content)),
+                parse_mode=ParseMode.HTML,
+            )
+        else:
+            await update.message.reply_text(
+                t(lang, "secret_missing"),
+                parse_mode=ParseMode.HTML,
+            )
+        return
 
     saved_lang = db.get_user_lang(chat_id)
     if not saved_lang:
@@ -140,10 +190,7 @@ async def _send_new_mail(
     try:
         inbox = await tempmail.create_inbox(prefix)
     except Exception as exc:
-        await reply_fn(
-            t(lang, "mail_err_create", err=_esc(exc)),
-            parse_mode=ParseMode.HTML,
-        )
+        await reply_fn(t(lang, "mail_err_create", err=_esc(exc)), parse_mode=ParseMode.HTML)
         return
 
     db.save_mail_account(
@@ -242,10 +289,7 @@ async def _burn_inbox(chat_id: int, reply_fn) -> None:
     lang = _lang(chat_id)
     burned = db.burn_active_mail(chat_id)
     if not burned:
-        await reply_fn(
-            t(lang, "mail_none_burn"),
-            reply_markup=_mail_keyboard(lang, has_active=False),
-        )
+        await reply_fn(t(lang, "mail_none_burn"), reply_markup=_mail_keyboard(lang, has_active=False))
         return
     try:
         await tempmail.delete_account(burned["token"], burned["account_id"])
@@ -381,6 +425,69 @@ async def pass_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     )
 
 
+async def _create_secret(bot, chat_id: int, reply_fn, content: str) -> None:
+    lang = _lang(chat_id)
+    db.increment_stat("secrets_created")
+    token = db.create_secret_note(chat_id, content)
+    bot_username = bot.username or "tahatoolsbot"
+    link = f"https://t.me/{bot_username}?start=sec_{token}"
+    await reply_fn(
+        t(lang, "secret_created", link=_esc(link)),
+        parse_mode=ParseMode.HTML,
+        disable_web_page_preview=True,
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton(t(lang, "btn_home"), callback_data="menu_home")]]
+        ),
+    )
+
+
+async def secret_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    chat_id = update.effective_chat.id
+    lang = _lang(chat_id)
+    if not context.args:
+        db.set_user_mode(chat_id, "await_secret")
+        await update.message.reply_text(t(lang, "secret_ask"), parse_mode=ParseMode.HTML)
+        return
+    await _create_secret(context.bot, chat_id, update.message.reply_text, " ".join(context.args))
+
+
+async def _run_rate(chat_id: int, reply_fn, query_text: str) -> None:
+    lang = _lang(chat_id)
+    db.increment_stat("rate_queries")
+    try:
+        res = await rates.convert_currency(query_text)
+    except Exception as exc:
+        await reply_fn(f"❌ {_esc(exc)}", parse_mode=ParseMode.HTML)
+        return
+
+    val = res["result"]
+    formatted = f"{val:,.6f}".rstrip("0").rstrip(".") if val < 1 else f"{val:,.2f}"
+    await reply_fn(
+        t(
+            lang,
+            "rate_result",
+            amount=res["amount"],
+            src=res["from"],
+            result=formatted,
+            dst=res["to"],
+        ),
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton(t(lang, "btn_home"), callback_data="menu_home")]]
+        ),
+    )
+
+
+async def rate_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    chat_id = update.effective_chat.id
+    lang = _lang(chat_id)
+    if not context.args:
+        db.set_user_mode(chat_id, "await_rate")
+        await update.message.reply_text(t(lang, "rate_ask"), parse_mode=ParseMode.HTML)
+        return
+    await _run_rate(chat_id, update.message.reply_text, " ".join(context.args))
+
+
 async def _run_recon(chat_id: int, reply_fn, target: str) -> None:
     lang = _lang(chat_id)
     db.increment_stat("recon_queries")
@@ -436,6 +543,166 @@ async def recon_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await update.message.reply_text(t(lang, "recon_ask"), parse_mode=ParseMode.HTML)
         return
     await _run_recon(chat_id, update.message.reply_text, context.args[0])
+
+
+async def _run_ssl(chat_id: int, reply_fn, domain: str) -> None:
+    lang = _lang(chat_id)
+    db.increment_stat("ssl_queries")
+    try:
+        info = await osint_web.inspect_ssl(domain)
+    except Exception as exc:
+        await reply_fn(f"❌ {_esc(exc)}", parse_mode=ParseMode.HTML)
+        return
+
+    c = info["cert"]
+    days = f"{c['days_left']} days" if c["days_left"] is not None else "N/A"
+    lines = [
+        f"🔒 <b>SSL &amp; Subdomains:</b> <code>{_esc(info['domain'])}</code>\n",
+        f"• <b>Issuer:</b> {_esc(c['issuer'])}",
+        f"• <b>Common Name:</b> <code>{_esc(c['subject'])}</code>",
+        f"• <b>Expires:</b> {_esc(c['not_after'])} (<b>{days}</b>)",
+    ]
+    if c["sans"]:
+        lines.append(f"• <b>SANs:</b> <code>{_esc(', '.join(c['sans'][:6]))}</code>")
+    if info["subdomains"]:
+        lines.append(f"\n<b>crt.sh Subdomains ({len(info['subdomains'])})</b>")
+        lines.append("<code>" + _esc("\n".join(info["subdomains"])) + "</code>")
+
+    await reply_fn(
+        "\n".join(lines),
+        parse_mode=ParseMode.HTML,
+        disable_web_page_preview=True,
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton(t(lang, "btn_home"), callback_data="menu_home")]]
+        ),
+    )
+
+
+async def ssl_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    chat_id = update.effective_chat.id
+    lang = _lang(chat_id)
+    if not context.args:
+        db.set_user_mode(chat_id, "await_ssl")
+        await update.message.reply_text(t(lang, "ssl_ask"), parse_mode=ParseMode.HTML)
+        return
+    await _run_ssl(chat_id, update.message.reply_text, context.args[0])
+
+
+async def _run_emailcheck(chat_id: int, reply_fn, target: str) -> None:
+    lang = _lang(chat_id)
+    db.increment_stat("emailcheck_queries")
+    try:
+        res = await osint_web.check_email_hygiene(target)
+    except Exception as exc:
+        await reply_fn(f"❌ {_esc(exc)}", parse_mode=ParseMode.HTML)
+        return
+
+    disp = "⚠️ YES (Disposable)" if res["disposable"] else "✅ No"
+    mx = ", ".join(res["mx"][:3]) if res["mx"] else "❌ None"
+    spf = res["spf"][0][:120] if res["spf"] else "❌ Missing"
+    dmarc = res["dmarc"][0][:120] if res["dmarc"] else "❌ Missing"
+
+    text = (
+        f"📨 <b>Email Hygiene:</b> <code>{_esc(res['domain'])}</code>\n\n"
+        f"• <b>Disposable Domain:</b> {disp}\n"
+        f"• <b>MX Records:</b> <code>{_esc(mx)}</code>\n"
+        f"• <b>SPF:</b> <code>{_esc(spf)}</code>\n"
+        f"• <b>DMARC:</b> <code>{_esc(dmarc)}</code>"
+    )
+    await reply_fn(
+        text,
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton(t(lang, "btn_home"), callback_data="menu_home")]]
+        ),
+    )
+
+
+async def emailcheck_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    chat_id = update.effective_chat.id
+    lang = _lang(chat_id)
+    if not context.args:
+        db.set_user_mode(chat_id, "await_emailcheck")
+        await update.message.reply_text(t(lang, "emailcheck_ask"), parse_mode=ParseMode.HTML)
+        return
+    await _run_emailcheck(chat_id, update.message.reply_text, context.args[0])
+
+
+async def _run_hash(chat_id: int, reply_fn, raw_text: str) -> None:
+    lang = _lang(chat_id)
+    db.increment_stat("hash_queries")
+    h = dev_tools.hash_bytes(raw_text.encode("utf-8"))
+    await reply_fn(
+        t(lang, "hash_result", **h),
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton(t(lang, "btn_home"), callback_data="menu_home")]]
+        ),
+    )
+
+
+async def hash_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    chat_id = update.effective_chat.id
+    lang = _lang(chat_id)
+    if not context.args:
+        db.set_user_mode(chat_id, "await_hash")
+        await update.message.reply_text(t(lang, "hash_ask"), parse_mode=ParseMode.HTML)
+        return
+    await _run_hash(chat_id, update.message.reply_text, " ".join(context.args))
+
+
+async def _run_jwt(chat_id: int, reply_fn, token: str) -> None:
+    lang = _lang(chat_id)
+    db.increment_stat("jwt_queries")
+    try:
+        res = dev_tools.decode_jwt(token)
+    except Exception as exc:
+        await reply_fn(f"❌ {_esc(exc)}", parse_mode=ParseMode.HTML)
+        return
+
+    status = ""
+    if res["expired"] is True:
+        status = f"\n• <b>Expired:</b> ⚠️ YES ({res['exp_str']})"
+    elif res["expired"] is False:
+        status = f"\n• <b>Expires:</b> ✅ {res['exp_str']}"
+
+    hdr = json.dumps(res["header"], indent=2, ensure_ascii=False)
+    pay = json.dumps(res["payload"], indent=2, ensure_ascii=False)
+    await reply_fn(
+        f"🪪 <b>Decoded JWT</b>{status}\n\n"
+        f"<b>Header</b>\n<code>{_esc(hdr[:800])}</code>\n\n"
+        f"<b>Payload</b>\n<code>{_esc(pay[:2000])}</code>",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton(t(lang, "btn_home"), callback_data="menu_home")]]
+        ),
+    )
+
+
+async def jwt_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    chat_id = update.effective_chat.id
+    lang = _lang(chat_id)
+    if not context.args:
+        db.set_user_mode(chat_id, "await_jwt")
+        await update.message.reply_text(t(lang, "jwt_ask"), parse_mode=ParseMode.HTML)
+        return
+    await _run_jwt(chat_id, update.message.reply_text, context.args[0])
+
+
+async def b64_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    chat_id = update.effective_chat.id
+    lang = _lang(chat_id)
+    if len(context.args) < 2 or context.args[0].lower() not in {"enc", "dec"}:
+        db.set_user_mode(chat_id, "await_b64_enc")
+        await update.message.reply_text(t(lang, "b64_ask_enc"), parse_mode=ParseMode.HTML)
+        return
+    op = context.args[0].lower()
+    val = " ".join(context.args[1:])
+    try:
+        out = dev_tools.b64_encode(val) if op == "enc" else dev_tools.b64_decode(val)
+        await update.message.reply_text(f"<code>{_esc(out[:3500])}</code>", parse_mode=ParseMode.HTML)
+    except Exception as exc:
+        await update.message.reply_text(f"❌ {_esc(exc)}", parse_mode=ParseMode.HTML)
 
 
 async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -606,9 +873,43 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         await query.message.reply_text(t(lang, "clean_ask"))
     elif data == "menu_pass":
         await _send_password(context.bot, chat_id, query.message.reply_text, 16)
+    elif data == "menu_secret":
+        db.set_user_mode(chat_id, "await_secret")
+        await query.message.reply_text(t(lang, "secret_ask"), parse_mode=ParseMode.HTML)
+    elif data == "menu_rate":
+        db.set_user_mode(chat_id, "await_rate")
+        await query.message.reply_text(t(lang, "rate_ask"), parse_mode=ParseMode.HTML)
     elif data == "menu_recon":
         db.set_user_mode(chat_id, "await_recon")
         await query.message.reply_text(t(lang, "recon_ask"), parse_mode=ParseMode.HTML)
+    elif data == "menu_ssl":
+        db.set_user_mode(chat_id, "await_ssl")
+        await query.message.reply_text(t(lang, "ssl_ask"), parse_mode=ParseMode.HTML)
+    elif data == "menu_emailcheck":
+        db.set_user_mode(chat_id, "await_emailcheck")
+        await query.message.reply_text(t(lang, "emailcheck_ask"), parse_mode=ParseMode.HTML)
+    elif data == "menu_devtools":
+        await query.edit_message_text(
+            t(lang, "devtools_menu"),
+            parse_mode=ParseMode.HTML,
+            reply_markup=_devtools_keyboard(lang),
+        )
+    elif data == "dev_hash":
+        db.set_user_mode(chat_id, "await_hash")
+        await query.message.reply_text(t(lang, "hash_ask"), parse_mode=ParseMode.HTML)
+    elif data == "dev_jwt":
+        db.set_user_mode(chat_id, "await_jwt")
+        await query.message.reply_text(t(lang, "jwt_ask"), parse_mode=ParseMode.HTML)
+    elif data == "dev_b64_enc":
+        db.set_user_mode(chat_id, "await_b64_enc")
+        await query.message.reply_text(t(lang, "b64_ask_enc"), parse_mode=ParseMode.HTML)
+    elif data == "dev_b64_dec":
+        db.set_user_mode(chat_id, "await_b64_dec")
+        await query.message.reply_text(t(lang, "b64_ask_dec"), parse_mode=ParseMode.HTML)
+    elif data == "dev_pdf":
+        await query.message.reply_text(t(lang, "pdf_info"), parse_mode=ParseMode.HTML)
+    elif data == "dev_forward":
+        await query.message.reply_text(t(lang, "forward_info_prompt"), parse_mode=ParseMode.HTML)
     elif data == "menu_exif":
         await query.message.reply_text(t(lang, "exif_info"), parse_mode=ParseMode.HTML)
     elif data == "menu_help":
@@ -650,8 +951,34 @@ async def text_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         )
     elif mode == "await_clean":
         await _run_clean_url(chat_id, update.message.reply_text, text)
+    elif mode == "await_secret":
+        await _create_secret(context.bot, chat_id, update.message.reply_text, text)
+    elif mode == "await_rate":
+        await _run_rate(chat_id, update.message.reply_text, text)
     elif mode == "await_recon":
         await _run_recon(chat_id, update.message.reply_text, text)
+    elif mode == "await_ssl":
+        await _run_ssl(chat_id, update.message.reply_text, text)
+    elif mode == "await_emailcheck":
+        await _run_emailcheck(chat_id, update.message.reply_text, text)
+    elif mode == "await_hash":
+        await _run_hash(chat_id, update.message.reply_text, text)
+    elif mode == "await_jwt":
+        await _run_jwt(chat_id, update.message.reply_text, text)
+    elif mode == "await_b64_enc":
+        await update.message.reply_text(
+            f"<code>{_esc(dev_tools.b64_encode(text)[:3500])}</code>",
+            parse_mode=ParseMode.HTML,
+        )
+    elif mode == "await_b64_dec":
+        try:
+            decoded = dev_tools.b64_decode(text)
+            await update.message.reply_text(
+                f"<code>{_esc(decoded[:3500])}</code>",
+                parse_mode=ParseMode.HTML,
+            )
+        except Exception as exc:
+            await update.message.reply_text(f"❌ {_esc(exc)}", parse_mode=ParseMode.HTML)
     elif text.startswith(("http://", "https://")):
         await _run_clean_url(chat_id, update.message.reply_text, text)
     else:
@@ -699,32 +1026,125 @@ async def document_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     lang = _lang(update.effective_chat.id)
     doc = update.message.document
     mime = (doc.mime_type or "").lower()
-    if not mime.startswith("image/"):
-        await update.message.reply_text(t(lang, "doc_not_image"))
-        return
+    fname = (doc.file_name or "file").lower()
 
     if doc.file_size and doc.file_size > 15 * 1024 * 1024:
         await update.message.reply_text(t(lang, "doc_too_large"))
         return
 
-    db.increment_stat("exif_stripped")
+    is_pdf = mime == "application/pdf" or fname.endswith(".pdf")
+    is_img = mime.startswith("image/")
+
     tg_file = await doc.get_file()
     raw = bytes(await tg_file.download_as_bytearray())
+    hashes = dev_tools.hash_bytes(raw)
 
-    decoded = qr.decode_qr_from_bytes(raw)
-    clean_bytes, stripped_tags, ext = privacy.strip_exif_from_bytes(raw)
+    if is_pdf:
+        db.increment_stat("pdf_processed")
+        try:
+            clean_pdf, removed = pdf_tools.strip_pdf_metadata(raw)
+            extracted_text, page_count = pdf_tools.extract_pdf_text(raw, max_chars=2000)
+        except Exception as exc:
+            await update.message.reply_text(t(lang, "pdf_err", err=_esc(exc)), parse_mode=ParseMode.HTML)
+            return
 
-    bio = BytesIO(clean_bytes)
-    bio.name = f"clean_image.{ext}"
-    tag_summary = ", ".join(stripped_tags) if stripped_tags else t(lang, "doc_exif_none")
-    caption = t(lang, "doc_exif_done", tags=_esc(tag_summary[:300]))
-    if decoded:
-        caption += t(lang, "doc_also_qr", qr=_esc(decoded[0][:200]))
+        tags_str = ", ".join(removed.keys()) if removed else t(lang, "doc_exif_none")
+        bio = BytesIO(clean_pdf)
+        bio.name = f"clean_{doc.file_name or 'document.pdf'}"
+        await update.message.reply_document(
+            document=bio,
+            caption=t(
+                lang,
+                "pdf_done",
+                pages=page_count,
+                tags=_esc(tags_str[:200]),
+                sha256=hashes["sha256"],
+            ),
+            parse_mode=ParseMode.HTML,
+        )
+        if extracted_text:
+            await update.message.reply_text(
+                f"📄 <b>Extracted Text Preview:</b>\n<code>{_esc(extracted_text[:2000])}</code>",
+                parse_mode=ParseMode.HTML,
+            )
+        return
 
-    await update.message.reply_document(
-        document=bio,
-        caption=caption,
+    if is_img:
+        db.increment_stat("exif_stripped")
+        decoded = qr.decode_qr_from_bytes(raw)
+        clean_bytes, stripped_tags, ext = privacy.strip_exif_from_bytes(raw)
+
+        bio = BytesIO(clean_bytes)
+        bio.name = f"clean_image.{ext}"
+        tag_summary = ", ".join(stripped_tags) if stripped_tags else t(lang, "doc_exif_none")
+        caption = t(lang, "doc_exif_done", tags=_esc(tag_summary[:300]))
+        caption += f"\nSHA-256: <code>{hashes['sha256']}</code>"
+        if decoded:
+            caption += t(lang, "doc_also_qr", qr=_esc(decoded[0][:200]))
+
+        await update.message.reply_document(
+            document=bio,
+            caption=caption,
+            parse_mode=ParseMode.HTML,
+        )
+        return
+
+    # Any other file: return checksums!
+    db.increment_stat("hash_queries")
+    await update.message.reply_text(
+        t(lang, "hash_result", **hashes),
         parse_mode=ParseMode.HTML,
+    )
+
+
+async def inspect_forwarded_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    msg = update.message
+    if not msg or not msg.forward_origin:
+        return
+    db.increment_stat("forward_inspected")
+    origin = msg.forward_origin
+    lines = ["🔎 <b>Forwarded Message Inspector</b>\n"]
+    lines.append(f"• <b>Origin Type:</b> <code>{_esc(origin.type)}</code>")
+
+    if hasattr(origin, "chat") and origin.chat:
+        lines.append(f"• <b>Chat Title:</b> {_esc(origin.chat.title or '')}")
+        lines.append(f"• <b>Chat ID:</b> <code>{origin.chat.id}</code>")
+        if origin.chat.username:
+            lines.append(f"• <b>Username:</b> @{_esc(origin.chat.username)}")
+    if hasattr(origin, "sender_user") and origin.sender_user:
+        u = origin.sender_user
+        lines.append(f"• <b>User:</b> {_esc(u.full_name)} (<code>{u.id}</code>)")
+        if u.username:
+            lines.append(f"• <b>Username:</b> @{_esc(u.username)}")
+    if hasattr(origin, "sender_user_name") and origin.sender_user_name:
+        lines.append(f"• <b>Hidden User Name:</b> {_esc(origin.sender_user_name)}")
+    if hasattr(origin, "message_id") and origin.message_id:
+        lines.append(f"• <b>Original Msg ID:</b> <code>{origin.message_id}</code>")
+    if origin.date:
+        lines.append(f"• <b>Original Date:</b> <code>{origin.date.isoformat()}</code>")
+
+    if msg.sticker:
+        s = msg.sticker
+        lines.append(f"\n<b>Sticker</b>")
+        lines.append(f"• <b>file_id:</b> <code>{_esc(s.file_id)}</code>")
+        if s.set_name:
+            lines.append(f"• <b>Pack:</b> https://t.me/addstickers/{_esc(s.set_name)}")
+    elif msg.document:
+        d = msg.document
+        lines.append(f"\n<b>Document</b>")
+        lines.append(f"• <b>Name:</b> {_esc(d.file_name or 'N/A')}")
+        lines.append(f"• <b>MIME:</b> <code>{_esc(d.mime_type or 'N/A')}</code>")
+        lines.append(f"• <b>Size:</b> {d.file_size or 0} bytes")
+        lines.append(f"• <b>file_id:</b> <code>{_esc(d.file_id)}</code>")
+    elif msg.photo:
+        p = msg.photo[-1]
+        lines.append(f"\n<b>Photo</b> ({p.width}x{p.height})")
+        lines.append(f"• <b>file_id:</b> <code>{_esc(p.file_id)}</code>")
+
+    await msg.reply_text(
+        "\n".join(lines),
+        parse_mode=ParseMode.HTML,
+        disable_web_page_preview=True,
     )
 
 
@@ -770,10 +1190,18 @@ def register_handlers(app: Application) -> None:
     app.add_handler(CommandHandler("wifi", wifi_cmd))
     app.add_handler(CommandHandler("clean", clean_cmd))
     app.add_handler(CommandHandler("pass", pass_cmd))
+    app.add_handler(CommandHandler("secret", secret_cmd))
+    app.add_handler(CommandHandler("rate", rate_cmd))
     app.add_handler(CommandHandler("recon", recon_cmd))
+    app.add_handler(CommandHandler("ssl", ssl_cmd))
+    app.add_handler(CommandHandler("emailcheck", emailcheck_cmd))
+    app.add_handler(CommandHandler("hash", hash_cmd))
+    app.add_handler(CommandHandler("jwt", jwt_cmd))
+    app.add_handler(CommandHandler("b64", b64_cmd))
     app.add_handler(CommandHandler("stats", stats_cmd))
     app.add_handler(CallbackQueryHandler(callback_handler))
     app.add_handler(InlineQueryHandler(inline_query_handler))
+    app.add_handler(MessageHandler(filters.FORWARDED, inspect_forwarded_handler))
     app.add_handler(MessageHandler(filters.PHOTO, photo_handler))
-    app.add_handler(MessageHandler(filters.Document.IMAGE, document_handler))
+    app.add_handler(MessageHandler(filters.Document.ALL, document_handler))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, text_handler))

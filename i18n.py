@@ -35,21 +35,36 @@ STRINGS: dict[str, dict[str, str]] = {
         "btn_qr_text": "📝 Text / URL QR",
         "btn_qr_wifi": "📶 Wi-Fi QR",
         "btn_make_qr": "📱 Make QR",
+        "btn_secret": "🤫 Secret Note",
+        "btn_rate": "💱 Currency/Crypto",
+        "btn_ssl": "🔒 SSL & Subdomains",
+        "btn_emailcheck": "📨 Email Hygiene",
+        "btn_devtools": "🧰 Dev & File Tools",
+        "btn_hash": "#️⃣ Hash Text",
+        "btn_jwt": "🪪 Decode JWT",
+        "btn_b64_enc": "🔐 Base64 Encode",
+        "btn_b64_dec": "🔓 Base64 Decode",
+        "btn_pdf": "📄 PDF Tools",
+        "btn_forward_info": "🔎 Forward-to-Inspect",
         "help_text": (
             "📖 <b>Commands</b>\n\n"
             "<b>Temp Mail</b>\n"
             "• <code>/newmail [prefix]</code> — Create disposable inbox\n"
             "• <code>/inbox</code> — Check inbox &amp; extract OTPs\n"
             "• <code>/burn</code> — Delete active inbox\n\n"
-            "<b>QR Studio</b>\n"
-            "• <code>/qr &lt;text or url&gt;</code> — Generate QR code\n"
-            "• <code>/wifi &lt;ssid&gt; [password]</code> — Wi-Fi QR code\n"
-            "• Send any <b>QR photo</b> to decode &amp; inspect safely\n\n"
-            "<b>Privacy &amp; Recon</b>\n"
+            "<b>QR &amp; Privacy</b>\n"
+            "• <code>/qr &lt;text&gt;</code> | <code>/wifi &lt;ssid&gt; [pass]</code>\n"
             "• <code>/clean &lt;url&gt;</code> — Unshorten &amp; strip trackers\n"
-            "• <code>/pass [length]</code> — Auto-deleting password\n"
+            "• <code>/pass [len]</code> — Auto-deleting password\n"
+            "• <code>/secret &lt;text&gt;</code> — Burn-after-reading note\n"
+            "• Send an <b>Image</b> or <b>PDF File</b> to strip metadata\n\n"
+            "<b>Recon, Dev &amp; Finance</b>\n"
             "• <code>/recon &lt;domain|ip&gt;</code> — DNS, Geo/ASN &amp; headers\n"
-            "• Send any image as a <b>File</b> to strip EXIF metadata"
+            "• <code>/ssl &lt;domain&gt;</code> — TLS cert &amp; crt.sh subdomains\n"
+            "• <code>/emailcheck &lt;email|domain&gt;</code> — MX/SPF/DMARC check\n"
+            "• <code>/hash &lt;text&gt;</code> | <code>/jwt &lt;token&gt;</code> | <code>/b64</code>\n"
+            "• <code>/rate 100 usd eur</code> — Live fiat &amp; crypto rates\n"
+            "• <b>Forward</b> any message/sticker/file to inspect IDs"
         ),
         "mail_err_create": "❌ Could not create temp mail: {err}",
         "mail_ready": "📧 <b>New Temp Mail Ready!</b>\n\nAddress: <code>{addr}</code>\n<i>Tap the address to copy it. Click Check Inbox when your OTP arrives.</i>",
@@ -90,6 +105,24 @@ STRINGS: dict[str, dict[str, str]] = {
         "doc_exif_none": "None found (re-encoded clean)",
         "doc_also_qr": "\n\n📱 <b>Also found QR:</b> <code>{qr}</code>",
         "owner_only": "⛔ Owner only.",
+        "secret_ask": "🤫 Send the secret text. I'll generate a one-time link that self-destructs after being read:",
+        "secret_created": "🤫 <b>Burn-After-Reading Link Ready</b>\n\nShare this link:\n<code>{link}</code>\n\n<i>⚠️ It permanently self-destructs the moment someone opens it.</i>",
+        "secret_opened": "🤫 <b>Secret Note (Burned Now)</b>\n\n<code>{content}</code>\n\n<i>🔥 This note has been permanently deleted.</i>",
+        "secret_missing": "💨 This secret note does not exist or has already been read and burned.",
+        "rate_ask": "💱 Send conversion query (e.g. <code>100 usd eur</code> or <code>0.5 btc usd</code>):",
+        "rate_result": "💱 <b>Conversion</b>\n\n<code>{amount} {src}</code> = <b><code>{result} {dst}</code></b>",
+        "ssl_ask": "🔒 Send a domain to inspect its SSL certificate &amp; subdomains (e.g. <code>github.com</code>):",
+        "emailcheck_ask": "📨 Send an email address or domain to check MX, SPF &amp; DMARC (e.g. <code>user@gmail.com</code>):",
+        "devtools_menu": "🧰 <b>Dev &amp; File Tools</b>\n\nChoose a tool, send any <b>PDF/Image File</b> to strip metadata &amp; hash it, or <b>Forward</b> any message to inspect IDs:",
+        "hash_ask": "#️⃣ Send any text to compute MD5, SHA-1, SHA-256 &amp; SHA-512:",
+        "hash_result": "#️⃣ <b>Hashes</b> ({size} bytes)\n\n• <b>MD5:</b> <code>{md5}</code>\n• <b>SHA-1:</b> <code>{sha1}</code>\n• <b>SHA-256:</b> <code>{sha256}</code>",
+        "jwt_ask": "🪪 Paste a JWT token to decode its header &amp; payload:",
+        "b64_ask_enc": "🔐 Send text to Base64-encode:",
+        "b64_ask_dec": "🔓 Send Base64 text to decode:",
+        "pdf_info": "📄 <b>PDF Privacy &amp; Extractor</b>\n\nSend any <b>PDF file</b> to strip hidden author/software metadata and preview extracted text!",
+        "pdf_done": "📄 <b>PDF Cleaned!</b> ({pages} pages)\nRemoved metadata: <code>{tags}</code>\nSHA-256: <code>{sha256}</code>",
+        "pdf_err": "❌ Could not process PDF: {err}",
+        "forward_info_prompt": "🔎 <b>Forward-to-Inspect</b>\n\nForward any message, channel post, sticker, or file to me and I'll reveal its Chat ID, File ID, and metadata.",
     },
     "fa": {
         "choose_lang": "🌐 <b>به TheTtoolsBot خوش آمدید!</b>\nلطفاً زبان خود را انتخاب کنید:",
@@ -116,21 +149,36 @@ STRINGS: dict[str, dict[str, str]] = {
         "btn_qr_text": "📝 QR متن / لینک",
         "btn_qr_wifi": "📶 QR وای‌فای",
         "btn_make_qr": "📱 ساخت QR",
+        "btn_secret": "🤫 یادداشت محرمانه",
+        "btn_rate": "💱 ارز و کریپتو",
+        "btn_ssl": "🔒 بررسی SSL و ساب‌دامین",
+        "btn_emailcheck": "📨 بررسی امنیت ایمیل",
+        "btn_devtools": "🧰 ابزار فایل و برنامه‌نویسی",
+        "btn_hash": "#️⃣ هش متن",
+        "btn_jwt": "🪪 رمزگشایی JWT",
+        "btn_b64_enc": "🔐 کدگذاری Base64",
+        "btn_b64_dec": "🔓 رمزگشایی Base64",
+        "btn_pdf": "📄 ابزار PDF",
+        "btn_forward_info": "🔎 بررسی پیام فورواردشده",
         "help_text": (
             "📖 <b>دستورات ربات</b>\n\n"
             "<b>ایمیل موقت</b>\n"
             "• <code>/newmail [prefix]</code> — ساخت ایمیل موقت\n"
             "• <code>/inbox</code> — بررسی صندوق و استخراج کد تایید\n"
             "• <code>/burn</code> — حذف ایمیل فعال\n\n"
-            "<b>استودیو QR</b>\n"
-            "• <code>/qr &lt;متن یا لینک&gt;</code> — ساخت کد QR\n"
-            "• <code>/wifi &lt;نام وای‌فای&gt; [رمز]</code> — ساخت QR وای‌فای\n"
-            "• ارسال هر <b>عکس QR</b> برای رمزگشایی و بررسی امن\n\n"
-            "<b>حریم خصوصی و بررسی</b>\n"
-            "• <code>/clean &lt;لینک&gt;</code> — باز کردن لینک کوتاه و حذف ردیاب‌ها\n"
-            "• <code>/pass [طول]</code> — ساخت رمز عبور با حذف خودکار\n"
-            "• <code>/recon &lt;دامنه|IP&gt;</code> — DNS، موقعیت IP و هدرهای امنیتی\n"
-            "• ارسال عکس به صورت <b>فایل (Document)</b> برای حذف اطلاعات EXIF"
+            "<b>QR و حریم خصوصی</b>\n"
+            "• <code>/qr &lt;متن&gt;</code> | <code>/wifi &lt;نام&gt; [رمز]</code>\n"
+            "• <code>/clean &lt;لینک&gt;</code> — باز کردن لینک و حذف ردیاب‌ها\n"
+            "• <code>/pass [طول]</code> — رمز عبور با حذف خودکار\n"
+            "• <code>/secret &lt;متن&gt;</code> — یادداشت خودتخریب‌شونده\n"
+            "• ارسال <b>فایل تصویر</b> یا <b>PDF</b> برای حذف متادیتا\n\n"
+            "<b>بررسی، برنامه‌نویسی و ارز</b>\n"
+            "• <code>/recon &lt;دامنه|IP&gt;</code> — DNS، موقعیت IP و هدرها\n"
+            "• <code>/ssl &lt;دامنه&gt;</code> — گواهی SSL و ساب‌دامین‌ها\n"
+            "• <code>/emailcheck &lt;ایمیل|دامنه&gt;</code> — بررسی MX/SPF/DMARC\n"
+            "• <code>/hash &lt;متن&gt;</code> | <code>/jwt &lt;توکن&gt;</code> | <code>/b64</code>\n"
+            "• <code>/rate 100 usd eur</code> — نرخ لحظه‌ای ارز و کریپتو\n"
+            "• <b>فوروارد</b> هر پیام/استیکر/فایل برای مشاهده آیدی‌ها"
         ),
         "mail_err_create": "❌ خطا در ساخت ایمیل موقت: {err}",
         "mail_ready": "📧 <b>ایمیل موقت آماده شد!</b>\n\nآدرس: <code>{addr}</code>\n<i>برای کپی روی آدرس بزنید. پس از ارسال کد، گزینه بررسی صندوق را بزنید.</i>",
@@ -171,6 +219,24 @@ STRINGS: dict[str, dict[str, str]] = {
         "doc_exif_none": "موردی یافت نشد (بازرمزنگاری تمیز انجام شد)",
         "doc_also_qr": "\n\n📱 <b>کد QR هم پیدا شد:</b> <code>{qr}</code>",
         "owner_only": "⛔ فقط مخصوص مالک ربات.",
+        "secret_ask": "🤫 متن محرمانه را بفرستید. یک لینک یک‌بارمصرف می‌سازم که پس از خواندن خودکار حذف می‌شود:",
+        "secret_created": "🤫 <b>لینک خودتخریب‌شونده آماده شد</b>\n\nاین لینک را بفرستید:\n<code>{link}</code>\n\n<i>⚠️ به محض باز شدن توسط گیرنده، برای همیشه حذف می‌شود.</i>",
+        "secret_opened": "🤫 <b>یادداشت محرمانه (اکنون حذف شد)</b>\n\n<code>{content}</code>\n\n<i>🔥 این یادداشت برای همیشه پاک شد.</i>",
+        "secret_missing": "💨 این یادداشت محرمانه وجود ندارد یا قبلاً خوانده و حذف شده است.",
+        "rate_ask": "💱 دستور تبدیل را بفرستید (مثلاً <code>100 usd eur</code> یا <code>0.5 btc usd</code>):",
+        "rate_result": "💱 <b>تبدیل ارز</b>\n\n<code>{amount} {src}</code> = <b><code>{result} {dst}</code></b>",
+        "ssl_ask": "🔒 نام دامنه را برای بررسی گواهی SSL و ساب‌دامین‌ها بفرستید (مثلاً <code>github.com</code>):",
+        "emailcheck_ask": "📨 آدرس ایمیل یا دامنه را برای بررسی MX، SPF و DMARC بفرستید (مثلاً <code>user@gmail.com</code>):",
+        "devtools_menu": "🧰 <b>ابزار فایل و برنامه‌نویسی</b>\n\nیک ابزار را انتخاب کنید، <b>فایل PDF یا تصویر</b> بفرستید، یا پیامی را <b>فوروارد</b> کنید:",
+        "hash_ask": "#️⃣ متنی بفرستید تا هش‌های MD5، SHA-1، SHA-256 و SHA-512 محاسبه شود:",
+        "hash_result": "#️⃣ <b>هش‌ها</b> ({size} بایت)\n\n• <b>MD5:</b> <code>{md5}</code>\n• <b>SHA-1:</b> <code>{sha1}</code>\n• <b>SHA-256:</b> <code>{sha256}</code>",
+        "jwt_ask": "🪪 توکن JWT را بفرستید تا هدر و محتوای آن رمزگشایی شود:",
+        "b64_ask_enc": "🔐 متن را برای کدگذاری Base64 بفرستید:",
+        "b64_ask_dec": "🔓 متن Base64 را برای رمزگشایی بفرستید:",
+        "pdf_info": "📄 <b>حذف متادیتا و استخراج متن PDF</b>\n\nهر <b>فایل PDF</b> را بفرستید تا اطلاعات نویسنده و نرم‌افزار حذف شده و متن آن نمایش داده شود!",
+        "pdf_done": "📄 <b>فایل PDF پاکسازی شد!</b> ({pages} صفحه)\nمتادیتای حذف‌شده: <code>{tags}</code>\nSHA-256: <code>{sha256}</code>",
+        "pdf_err": "❌ خطا در پردازش PDF: {err}",
+        "forward_info_prompt": "🔎 <b>بررسی پیام فورواردشده</b>\n\nهر پیام، پست کانال، استیکر یا فایلی را برای من فوروارد کنید تا Chat ID، File ID و جزئیات آن را نمایش دهم.",
     },
     "ru": {
         "choose_lang": "🌐 <b>Добро пожаловать в TheTtoolsBot!</b>\nПожалуйста, выберите язык:",
@@ -197,21 +263,36 @@ STRINGS: dict[str, dict[str, str]] = {
         "btn_qr_text": "📝 QR Текст / URL",
         "btn_qr_wifi": "📶 QR Wi-Fi",
         "btn_make_qr": "📱 Создать QR",
+        "btn_secret": "🤫 Секрет. заметка",
+        "btn_rate": "💱 Курсы валют",
+        "btn_ssl": "🔒 SSL и субдомены",
+        "btn_emailcheck": "📨 Проверка Email",
+        "btn_devtools": "🧰 Dev и Файлы",
+        "btn_hash": "#️⃣ Хэш текста",
+        "btn_jwt": "🪪 Декод JWT",
+        "btn_b64_enc": "🔐 Base64 Кодировать",
+        "btn_b64_dec": "🔓 Base64 Декод",
+        "btn_pdf": "📄 PDF Инструменты",
+        "btn_forward_info": "🔎 Инспектор пересылки",
         "help_text": (
             "📖 <b>Команды</b>\n\n"
             "<b>Временная почта</b>\n"
             "• <code>/newmail [префикс]</code> — Создать временную почту\n"
             "• <code>/inbox</code> — Проверить входящие и OTP-коды\n"
             "• <code>/burn</code> — Удалить активный ящик\n\n"
-            "<b>QR Студия</b>\n"
-            "• <code>/qr &lt;текст или ссылка&gt;</code> — Создать QR-код\n"
-            "• <code>/wifi &lt;имя&gt; [пароль]</code> — QR для Wi-Fi\n"
-            "• Отправьте <b>фото QR</b> для безопасного сканирования\n\n"
-            "<b>Приватность и проверка</b>\n"
-            "• <code>/clean &lt;url&gt;</code> — Раскрыть и очистить ссылку от трекеров\n"
+            "<b>QR и Приватность</b>\n"
+            "• <code>/qr &lt;текст&gt;</code> | <code>/wifi &lt;имя&gt; [пароль]</code>\n"
+            "• <code>/clean &lt;url&gt;</code> — Раскрыть и очистить ссылку\n"
             "• <code>/pass [длина]</code> — Пароль с автоудалением\n"
+            "• <code>/secret &lt;текст&gt;</code> — Одноразовая заметка\n"
+            "• Отправьте <b>Изображение</b> или <b>PDF-файл</b> для удаления метаданных\n\n"
+            "<b>Разведка, Dev и Валюты</b>\n"
             "• <code>/recon &lt;домен|ip&gt;</code> — DNS, Geo/ASN и заголовки\n"
-            "• Отправьте картинку как <b>Файл</b>, чтобы удалить EXIF"
+            "• <code>/ssl &lt;домен&gt;</code> — SSL-сертификат и crt.sh\n"
+            "• <code>/emailcheck &lt;email|домен&gt;</code> — Проверка MX/SPF/DMARC\n"
+            "• <code>/hash &lt;текст&gt;</code> | <code>/jwt &lt;токен&gt;</code> | <code>/b64</code>\n"
+            "• <code>/rate 100 usd eur</code> — Курсы валют и крипто\n"
+            "• <b>Перешлите</b> любое сообщение/стикер/файл для просмотра ID"
         ),
         "mail_err_create": "❌ Не удалось создать почту: {err}",
         "mail_ready": "📧 <b>Временная почта готова!</b>\n\nАдрес: <code>{addr}</code>\n<i>Нажмите на адрес, чтобы скопировать. Затем нажмите Проверить.</i>",
@@ -252,6 +333,24 @@ STRINGS: dict[str, dict[str, str]] = {
         "doc_exif_none": "Не найдено (пересохранено чисто)",
         "doc_also_qr": "\n\n📱 <b>Также найден QR:</b> <code>{qr}</code>",
         "owner_only": "⛔ Только для владельца.",
+        "secret_ask": "🤫 Отправьте секретный текст. Я создам одноразовую ссылку, которая удалится после прочтения:",
+        "secret_created": "🤫 <b>Одноразовая ссылка готова</b>\n\nОтправьте эту ссылку:\n<code>{link}</code>\n\n<i>⚠️ Заметка будет безвозвратно удалена сразу после открытия.</i>",
+        "secret_opened": "🤫 <b>Секретная заметка (удалена)</b>\n\n<code>{content}</code>\n\n<i>🔥 Эта заметка удалена навсегда.</i>",
+        "secret_missing": "💨 Эта секретная заметка не существует или уже была прочитана.",
+        "rate_ask": "💱 Отправьте запрос (напр. <code>100 usd eur</code> или <code>0.5 btc usd</code>):",
+        "rate_result": "💱 <b>Конвертация</b>\n\n<code>{amount} {src}</code> = <b><code>{result} {dst}</code></b>",
+        "ssl_ask": "🔒 Отправьте домен для проверки SSL и субдоменов (напр. <code>github.com</code>):",
+        "emailcheck_ask": "📨 Отправьте email или домен для проверки MX, SPF и DMARC (напр. <code>user@gmail.com</code>):",
+        "devtools_menu": "🧰 <b>Dev и Файловые инструменты</b>\n\nВыберите инструмент, отправьте <b>PDF/Картинку</b> для очистки метаданных, или <b>перешлите</b> любое сообщение:",
+        "hash_ask": "#️⃣ Отправьте текст для расчёта MD5, SHA-1, SHA-256 и SHA-512:",
+        "hash_result": "#️⃣ <b>Хэши</b> ({size} байт)\n\n• <b>MD5:</b> <code>{md5}</code>\n• <b>SHA-1:</b> <code>{sha1}</code>\n• <b>SHA-256:</b> <code>{sha256}</code>",
+        "jwt_ask": "🪪 Вставьте JWT-токен для декодирования:",
+        "b64_ask_enc": "🔐 Отправьте текст для кодирования в Base64:",
+        "b64_ask_dec": "🔓 Отправьте Base64-текст для декодирования:",
+        "pdf_info": "📄 <b>Очистка и текст PDF</b>\n\nОтправьте любой <b>PDF-файл</b>, чтобы удалить скрытые метаданные и извлечь текст!",
+        "pdf_done": "📄 <b>PDF очищен!</b> ({pages} стр.)\nУдалено метаданных: <code>{tags}</code>\nSHA-256: <code>{sha256}</code>",
+        "pdf_err": "❌ Ошибка обработки PDF: {err}",
+        "forward_info_prompt": "🔎 <b>Инспектор пересылки</b>\n\nПерешлите мне любое сообщение, пост канала, стикер или файл, чтобы узнать его Chat ID, File ID и детали.",
     },
     "es": {
         "choose_lang": "🌐 <b>¡Bienvenido a TheTtoolsBot!</b>\nPor favor, elige tu idioma:",
@@ -278,21 +377,36 @@ STRINGS: dict[str, dict[str, str]] = {
         "btn_qr_text": "📝 QR Texto / URL",
         "btn_qr_wifi": "📶 QR Wi-Fi",
         "btn_make_qr": "📱 Crear QR",
+        "btn_secret": "🤫 Nota Secreta",
+        "btn_rate": "💱 Divisas/Cripto",
+        "btn_ssl": "🔒 SSL y Subdominios",
+        "btn_emailcheck": "📨 Higiene Email",
+        "btn_devtools": "🧰 Dev y Archivos",
+        "btn_hash": "#️⃣ Hash Texto",
+        "btn_jwt": "🪪 Decodificar JWT",
+        "btn_b64_enc": "🔐 Codificar Base64",
+        "btn_b64_dec": "🔓 Decodificar Base64",
+        "btn_pdf": "📄 Herramientas PDF",
+        "btn_forward_info": "🔎 Inspeccionar Reenvío",
         "help_text": (
             "📖 <b>Comandos</b>\n\n"
             "<b>Correo Temporal</b>\n"
             "• <code>/newmail [prefijo]</code> — Crear correo temporal\n"
             "• <code>/inbox</code> — Ver bandeja y extraer códigos OTP\n"
             "• <code>/burn</code> — Eliminar correo activo\n\n"
-            "<b>Estudio QR</b>\n"
-            "• <code>/qr &lt;texto o url&gt;</code> — Generar código QR\n"
-            "• <code>/wifi &lt;red&gt; [clave]</code> — Código QR de Wi-Fi\n"
-            "• Envía cualquier <b>foto QR</b> para decodificarla\n\n"
-            "<b>Privacidad y Recon</b>\n"
+            "<b>QR y Privacidad</b>\n"
+            "• <code>/qr &lt;texto&gt;</code> | <code>/wifi &lt;red&gt; [clave]</code>\n"
             "• <code>/clean &lt;url&gt;</code> — Expandir y quitar rastreadores\n"
-            "• <code>/pass [longitud]</code> — Contraseña con borrado automático\n"
+            "• <code>/pass [longitud]</code> — Contraseña autodestructiva\n"
+            "• <code>/secret &lt;texto&gt;</code> — Nota de un solo uso\n"
+            "• Envía una <b>Imagen</b> o <b>PDF</b> para quitar metadatos\n\n"
+            "<b>Recon, Dev y Finanzas</b>\n"
             "• <code>/recon &lt;dominio|ip&gt;</code> — DNS, Geo/ASN y cabeceras\n"
-            "• Envía una imagen como <b>Archivo</b> para quitar metadatos EXIF"
+            "• <code>/ssl &lt;dominio&gt;</code> — Certificado SSL y crt.sh\n"
+            "• <code>/emailcheck &lt;email|dominio&gt;</code> — MX/SPF/DMARC\n"
+            "• <code>/hash &lt;texto&gt;</code> | <code>/jwt &lt;token&gt;</code> | <code>/b64</code>\n"
+            "• <code>/rate 100 usd eur</code> — Tasas fiat y cripto\n"
+            "• <b>Reenvía</b> cualquier mensaje/sticker/archivo para ver sus IDs"
         ),
         "mail_err_create": "❌ No se pudo crear el correo: {err}",
         "mail_ready": "📧 <b>¡Correo temporal listo!</b>\n\nDirección: <code>{addr}</code>\n<i>Toca la dirección para copiarla. Pulsa Ver Bandeja cuando llegue tu código.</i>",
@@ -333,6 +447,24 @@ STRINGS: dict[str, dict[str, str]] = {
         "doc_exif_none": "Ninguna encontrada (re-codificado limpio)",
         "doc_also_qr": "\n\n📱 <b>También se encontró QR:</b> <code>{qr}</code>",
         "owner_only": "⛔ Solo para el propietario.",
+        "secret_ask": "🤫 Envía el texto secreto. Generaré un enlace de un solo uso que se autodestruye al leerlo:",
+        "secret_created": "🤫 <b>Enlace autodestructivo listo</b>\n\nComparte este enlace:\n<code>{link}</code>\n\n<i>⚠️ Se eliminará permanentemente en cuanto alguien lo abra.</i>",
+        "secret_opened": "🤫 <b>Nota secreta (eliminada)</b>\n\n<code>{content}</code>\n\n<i>🔥 Esta nota ha sido borrada para siempre.</i>",
+        "secret_missing": "💨 Esta nota secreta no existe o ya fue leída y destruida.",
+        "rate_ask": "💱 Envía la consulta (ej. <code>100 usd eur</code> o <code>0.5 btc usd</code>):",
+        "rate_result": "💱 <b>Conversión</b>\n\n<code>{amount} {src}</code> = <b><code>{result} {dst}</code></b>",
+        "ssl_ask": "🔒 Envía un dominio para revisar su certificado SSL y subdominios (ej. <code>github.com</code>):",
+        "emailcheck_ask": "📨 Envía un correo o dominio para revisar MX, SPF y DMARC (ej. <code>user@gmail.com</code>):",
+        "devtools_menu": "🧰 <b>Herramientas Dev y Archivos</b>\n\nElige una opción, envía un <b>PDF/Imagen</b> para limpiar metadatos y obtener su hash, o <b>reenvía</b> cualquier mensaje:",
+        "hash_ask": "#️⃣ Envía cualquier texto para calcular MD5, SHA-1, SHA-256 y SHA-512:",
+        "hash_result": "#️⃣ <b>Hashes</b> ({size} bytes)\n\n• <b>MD5:</b> <code>{md5}</code>\n• <b>SHA-1:</b> <code>{sha1}</code>\n• <b>SHA-256:</b> <code>{sha256}</code>",
+        "jwt_ask": "🪪 Pega un token JWT para decodificar su cabecera y payload:",
+        "b64_ask_enc": "🔐 Envía texto para codificar en Base64:",
+        "b64_ask_dec": "🔓 Envía texto Base64 para decodificar:",
+        "pdf_info": "📄 <b>Limpiador y Extractor PDF</b>\n\n¡Envía cualquier <b>archivo PDF</b> para eliminar metadatos ocultos y extraer su texto!",
+        "pdf_done": "📄 <b>¡PDF limpiado!</b> ({pages} págs.)\nMetadatos borrados: <code>{tags}</code>\nSHA-256: <code>{sha256}</code>",
+        "pdf_err": "❌ No se pudo procesar el PDF: {err}",
+        "forward_info_prompt": "🔎 <b>Inspeccionar Reenvío</b>\n\nReenvíame cualquier mensaje, publicación de canal, sticker o archivo y te mostraré su Chat ID, File ID y metadatos.",
     },
 }
 
