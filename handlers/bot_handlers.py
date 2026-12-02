@@ -4,14 +4,17 @@ import asyncio
 import html
 from io import BytesIO
 import json
+import time
 from telegram import (
     InlineKeyboardButton,
     InlineKeyboardMarkup,
     InlineQueryResultArticle,
+    InputSticker,
     InputTextMessageContent,
     Update,
 )
 from telegram.constants import ParseMode
+from telegram.error import BadRequest
 from telegram.ext import (
     Application,
     CallbackQueryHandler,
@@ -25,7 +28,18 @@ from telegram.ext import (
 import config
 import db
 from i18n import LANG_LABELS, SUPPORTED_LANGS, t
-from services import dev_tools, osint_web, pdf_tools, privacy, qr, rates, tempmail
+from services import (
+    ai_tools,
+    dev_tools,
+    media_tools,
+    osint_web,
+    pdf_tools,
+    privacy,
+    qr,
+    rates,
+    reminders,
+    tempmail,
+)
 
 
 def _esc(text: str) -> str:
@@ -56,9 +70,35 @@ def _main_menu_keyboard(lang: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         [
             [
+                InlineKeyboardButton(t(lang, "btn_merge"), callback_data="menu_merge"),
+                InlineKeyboardButton(t(lang, "btn_sticker"), callback_data="menu_sticker"),
+            ],
+            [
+                InlineKeyboardButton(t(lang, "btn_imgconv"), callback_data="menu_imgconv"),
+                InlineKeyboardButton(t(lang, "btn_remind"), callback_data="menu_remind"),
+            ],
+            [
+                InlineKeyboardButton(t(lang, "btn_translate"), callback_data="menu_translate"),
+                InlineKeyboardButton(t(lang, "btn_summarize"), callback_data="menu_summarize"),
+            ],
+            [
                 InlineKeyboardButton(t(lang, "btn_mail"), callback_data="menu_mail"),
                 InlineKeyboardButton(t(lang, "btn_qr"), callback_data="menu_qr"),
             ],
+            [
+                InlineKeyboardButton(t(lang, "btn_more_tools"), callback_data="menu_more"),
+            ],
+            [
+                InlineKeyboardButton(t(lang, "btn_settings"), callback_data="menu_settings"),
+                InlineKeyboardButton(t(lang, "btn_help"), callback_data="menu_help"),
+            ],
+        ]
+    )
+
+
+def _more_tools_keyboard(lang: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        [
             [
                 InlineKeyboardButton(t(lang, "btn_clean"), callback_data="menu_clean"),
                 InlineKeyboardButton(t(lang, "btn_pass"), callback_data="menu_pass"),
@@ -75,10 +115,19 @@ def _main_menu_keyboard(lang: str) -> InlineKeyboardMarkup:
                 InlineKeyboardButton(t(lang, "btn_emailcheck"), callback_data="menu_emailcheck"),
                 InlineKeyboardButton(t(lang, "btn_devtools"), callback_data="menu_devtools"),
             ],
+            [InlineKeyboardButton(t(lang, "btn_home"), callback_data="menu_home")],
+        ]
+    )
+
+
+def _merge_keyboard(lang: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        [
             [
-                InlineKeyboardButton(t(lang, "btn_settings"), callback_data="menu_settings"),
-                InlineKeyboardButton(t(lang, "btn_help"), callback_data="menu_help"),
+                InlineKeyboardButton(t(lang, "merge_done_btn"), callback_data="merge_done"),
+                InlineKeyboardButton(t(lang, "merge_clear_btn"), callback_data="merge_clear"),
             ],
+            [InlineKeyboardButton(t(lang, "btn_home"), callback_data="menu_home")],
         ]
     )
 
@@ -135,7 +184,6 @@ async def start_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     db.set_user_mode(chat_id, "")
     db.increment_stat("start_commands")
 
-    # Handle burn-after-reading secret deep links: /start sec_<token>
     if context.args and context.args[0].startswith("sec_"):
         token = context.args[0][4:]
         lang = _lang(chat_id)
@@ -147,10 +195,7 @@ async def start_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
                 parse_mode=ParseMode.HTML,
             )
         else:
-            await update.message.reply_text(
-                t(lang, "secret_missing"),
-                parse_mode=ParseMode.HTML,
-            )
+            await update.message.reply_text(t(lang, "secret_missing"), parse_mode=ParseMode.HTML)
         return
 
     saved_lang = db.get_user_lang(chat_id)
@@ -182,9 +227,164 @@ async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     )
 
 
-async def _send_new_mail(
-    chat_id: int, reply_fn, prefix: str | None = None
-) -> None:
+async def merge_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    chat_id = update.effective_chat.id
+    lang = _lang(chat_id)
+    pdf_tools.clear_merge_items(chat_id)
+    db.set_user_mode(chat_id, "await_merge")
+    await update.message.reply_text(
+        t(lang, "merge_start"),
+        parse_mode=ParseMode.HTML,
+        reply_markup=_merge_keyboard(lang),
+    )
+
+
+async def sticker_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    chat_id = update.effective_chat.id
+    lang = _lang(chat_id)
+    db.set_user_mode(chat_id, "await_sticker")
+    await update.message.reply_text(t(lang, "sticker_ask"), parse_mode=ParseMode.HTML)
+
+
+async def convert_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    chat_id = update.effective_chat.id
+    lang = _lang(chat_id)
+    await update.message.reply_text(
+        t(lang, "imgconv_menu"),
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(
+            [
+                [
+                    InlineKeyboardButton("JPG (Compressed)", callback_data="imgfmt:JPEG"),
+                    InlineKeyboardButton("PNG", callback_data="imgfmt:PNG"),
+                    InlineKeyboardButton("WEBP", callback_data="imgfmt:WEBP"),
+                ],
+                [InlineKeyboardButton(t(lang, "btn_home"), callback_data="menu_home")],
+            ]
+        ),
+    )
+
+
+async def _handle_remind(chat_id: int, reply_fn, raw_text: str) -> None:
+    lang = _lang(chat_id)
+    db.increment_stat("reminders_created")
+    try:
+        delay_sec, note = reminders.parse_reminder(raw_text)
+    except Exception as exc:
+        await reply_fn(f"❌ {_esc(exc)}", parse_mode=ParseMode.HTML)
+        return
+    db.add_reminder(chat_id, note, int(time.time()) + delay_sec)
+    await reply_fn(
+        t(lang, "remind_set", delay=reminders.format_duration(delay_sec), note=_esc(note)),
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton(t(lang, "btn_home"), callback_data="menu_home")]]
+        ),
+    )
+
+
+async def remind_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    chat_id = update.effective_chat.id
+    lang = _lang(chat_id)
+    if not context.args:
+        db.set_user_mode(chat_id, "await_remind")
+        await update.message.reply_text(t(lang, "remind_ask"), parse_mode=ParseMode.HTML)
+        return
+    await _handle_remind(chat_id, update.message.reply_text, " ".join(context.args))
+
+
+async def _handle_translate(chat_id: int, reply_fn, target_lang: str, text: str) -> None:
+    lang = _lang(chat_id)
+    db.increment_stat("translations")
+    try:
+        translated = await ai_tools.translate_text(text, target_lang)
+    except Exception as exc:
+        await reply_fn(f"❌ {_esc(exc)}", parse_mode=ParseMode.HTML)
+        return
+    await reply_fn(
+        t(lang, "tr_result", lang=_esc(target_lang.upper()), text=_esc(translated[:3500])),
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton(t(lang, "btn_home"), callback_data="menu_home")]]
+        ),
+    )
+
+
+async def tr_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    chat_id = update.effective_chat.id
+    lang = _lang(chat_id)
+    if not context.args:
+        db.set_user_mode(chat_id, "await_tr")
+        await update.message.reply_text(
+            t(lang, "tr_ask", lang=LANG_LABELS.get(lang, lang)),
+            parse_mode=ParseMode.HTML,
+        )
+        return
+    first = context.args[0].lower()
+    if len(context.args) >= 2 and first in ai_tools.LANG_NAMES:
+        await _handle_translate(chat_id, update.message.reply_text, first, " ".join(context.args[1:]))
+    else:
+        await _handle_translate(chat_id, update.message.reply_text, lang, " ".join(context.args))
+
+
+async def _handle_summarize(chat_id: int, reply_fn, content: str) -> None:
+    lang = _lang(chat_id)
+    db.increment_stat("summaries")
+    try:
+        summary = await ai_tools.summarize_input(content, output_lang=lang)
+    except Exception as exc:
+        await reply_fn(f"❌ {_esc(exc)}", parse_mode=ParseMode.HTML)
+        return
+    await reply_fn(
+        t(lang, "sum_result", text=_esc(summary[:3500])),
+        parse_mode=ParseMode.HTML,
+        disable_web_page_preview=True,
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton(t(lang, "btn_home"), callback_data="menu_home")]]
+        ),
+    )
+
+
+async def sum_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    chat_id = update.effective_chat.id
+    lang = _lang(chat_id)
+    if not context.args:
+        db.set_user_mode(chat_id, "await_sum")
+        await update.message.reply_text(t(lang, "sum_ask"), parse_mode=ParseMode.HTML)
+        return
+    await _handle_summarize(chat_id, update.message.reply_text, " ".join(context.args))
+
+
+async def _add_to_sticker_pack(bot, user_id: int, chat_id: int, reply_fn, image_bytes: bytes) -> None:
+    lang = _lang(chat_id)
+    db.increment_stat("stickers_created")
+    png_bytes = media_tools.prepare_sticker_png(image_bytes)
+    bot_username = bot.username or "tahatoolsbot"
+    pack_name = f"ttools_{user_id}_by_{bot_username}"
+    sticker = InputSticker(sticker=png_bytes, emoji_list=["✨"], format="static")
+
+    try:
+        await bot.add_sticker_to_set(user_id=user_id, name=pack_name, sticker=sticker)
+    except BadRequest as exc:
+        if "STICKERSET_INVALID" in str(exc).upper() or "not found" in str(exc).lower():
+            await bot.create_new_sticker_set(
+                user_id=user_id,
+                name=pack_name,
+                title=f"TheTtools Pack",
+                stickers=[sticker],
+            )
+        else:
+            await reply_fn(f"❌ {_esc(exc)}", parse_mode=ParseMode.HTML)
+            return
+
+    pack_link = f"https://t.me/addstickers/{pack_name}"
+    await reply_fn(
+        t(lang, "sticker_done", link=pack_link),
+        parse_mode=ParseMode.HTML,
+    )
+
+
+async def _send_new_mail(chat_id: int, reply_fn, prefix: str | None = None) -> None:
     lang = _lang(chat_id)
     db.increment_stat("tempmail_created")
     try:
@@ -216,10 +416,7 @@ async def _check_inbox(chat_id: int, reply_fn) -> None:
     lang = _lang(chat_id)
     active = db.get_active_mail(chat_id)
     if not active:
-        await reply_fn(
-            t(lang, "mail_none_active"),
-            reply_markup=_mail_keyboard(lang, has_active=False),
-        )
+        await reply_fn(t(lang, "mail_none_active"), reply_markup=_mail_keyboard(lang, has_active=False))
         return
 
     db.increment_stat("tempmail_checked")
@@ -420,9 +617,7 @@ async def pass_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             length = int(context.args[0])
         except ValueError:
             pass
-    await _send_password(
-        context.bot, update.effective_chat.id, update.message.reply_text, length
-    )
+    await _send_password(context.bot, update.effective_chat.id, update.message.reply_text, length)
 
 
 async def _create_secret(bot, chat_id: int, reply_fn, content: str) -> None:
@@ -463,14 +658,7 @@ async def _run_rate(chat_id: int, reply_fn, query_text: str) -> None:
     val = res["result"]
     formatted = f"{val:,.6f}".rstrip("0").rstrip(".") if val < 1 else f"{val:,.2f}"
     await reply_fn(
-        t(
-            lang,
-            "rate_result",
-            amount=res["amount"],
-            src=res["from"],
-            result=formatted,
-            dst=res["to"],
-        ),
+        t(lang, "rate_result", amount=res["amount"], src=res["from"], result=formatted, dst=res["to"]),
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(
             [[InlineKeyboardButton(t(lang, "btn_home"), callback_data="menu_home")]]
@@ -741,6 +929,76 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             parse_mode=ParseMode.HTML,
             reply_markup=_main_menu_keyboard(lang),
         )
+    elif data == "menu_more":
+        await query.edit_message_text(
+            t(lang, "more_tools_menu"),
+            parse_mode=ParseMode.HTML,
+            reply_markup=_more_tools_keyboard(lang),
+        )
+    elif data == "menu_merge":
+        pdf_tools.clear_merge_items(chat_id)
+        db.set_user_mode(chat_id, "await_merge")
+        await query.message.reply_text(
+            t(lang, "merge_start"),
+            parse_mode=ParseMode.HTML,
+            reply_markup=_merge_keyboard(lang),
+        )
+    elif data == "merge_clear":
+        pdf_tools.clear_merge_items(chat_id)
+        await query.message.reply_text(t(lang, "merge_empty"), reply_markup=_merge_keyboard(lang))
+    elif data == "merge_done":
+        db.set_user_mode(chat_id, "")
+        items = pdf_tools.pop_merge_items(chat_id)
+        if not items:
+            await query.message.reply_text(t(lang, "merge_empty"))
+            return
+        db.increment_stat("pdfs_merged")
+        try:
+            merged_bytes = pdf_tools.merge_items_to_pdf(items)
+        except Exception as exc:
+            await query.message.reply_text(f"❌ {_esc(exc)}", parse_mode=ParseMode.HTML)
+            return
+        bio = BytesIO(merged_bytes)
+        bio.name = "merged_ttools.pdf"
+        await query.message.reply_document(
+            document=bio,
+            caption=t(lang, "merge_built", count=len(items)),
+            parse_mode=ParseMode.HTML,
+        )
+    elif data == "menu_sticker":
+        db.set_user_mode(chat_id, "await_sticker")
+        await query.message.reply_text(t(lang, "sticker_ask"), parse_mode=ParseMode.HTML)
+    elif data == "menu_imgconv":
+        await query.edit_message_text(
+            t(lang, "imgconv_menu"),
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(
+                [
+                    [
+                        InlineKeyboardButton("JPG (Compressed)", callback_data="imgfmt:JPEG"),
+                        InlineKeyboardButton("PNG", callback_data="imgfmt:PNG"),
+                        InlineKeyboardButton("WEBP", callback_data="imgfmt:WEBP"),
+                    ],
+                    [InlineKeyboardButton(t(lang, "btn_home"), callback_data="menu_home")],
+                ]
+            ),
+        )
+    elif data.startswith("imgfmt:"):
+        fmt = data.split(":", 1)[1]
+        db.set_user_mode(chat_id, f"await_imgconv:{fmt}")
+        await query.message.reply_text(t(lang, "imgconv_ask", fmt=fmt), parse_mode=ParseMode.HTML)
+    elif data == "menu_remind":
+        db.set_user_mode(chat_id, "await_remind")
+        await query.message.reply_text(t(lang, "remind_ask"), parse_mode=ParseMode.HTML)
+    elif data == "menu_translate":
+        db.set_user_mode(chat_id, "await_tr")
+        await query.message.reply_text(
+            t(lang, "tr_ask", lang=LANG_LABELS.get(lang, lang)),
+            parse_mode=ParseMode.HTML,
+        )
+    elif data == "menu_summarize":
+        db.set_user_mode(chat_id, "await_sum")
+        await query.message.reply_text(t(lang, "sum_ask"), parse_mode=ParseMode.HTML)
     elif data == "menu_settings":
         await query.edit_message_text(
             t(lang, "settings_title", lang_label=LANG_LABELS.get(lang, lang)),
@@ -934,27 +1192,25 @@ async def text_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     if mode == "await_mail_prefix":
         await _send_new_mail(chat_id, update.message.reply_text, prefix=text)
     elif mode == "await_qr":
-        await _send_qr(
-            update.message.reply_photo,
-            text,
-            t(lang, "qr_caption", payload=_esc(text[:300])),
-        )
+        await _send_qr(update.message.reply_photo, text, t(lang, "qr_caption", payload=_esc(text[:300])))
     elif mode == "await_wifi":
         parts = text.split(maxsplit=1)
         ssid = parts[0]
         password = parts[1] if len(parts) > 1 else ""
         payload = qr.build_wifi_payload(ssid, password)
-        await _send_qr(
-            update.message.reply_photo,
-            payload,
-            t(lang, "wifi_caption", ssid=_esc(ssid)),
-        )
+        await _send_qr(update.message.reply_photo, payload, t(lang, "wifi_caption", ssid=_esc(ssid)))
     elif mode == "await_clean":
         await _run_clean_url(chat_id, update.message.reply_text, text)
     elif mode == "await_secret":
         await _create_secret(context.bot, chat_id, update.message.reply_text, text)
     elif mode == "await_rate":
         await _run_rate(chat_id, update.message.reply_text, text)
+    elif mode == "await_remind":
+        await _handle_remind(chat_id, update.message.reply_text, text)
+    elif mode == "await_tr":
+        await _handle_translate(chat_id, update.message.reply_text, lang, text)
+    elif mode == "await_sum":
+        await _handle_summarize(chat_id, update.message.reply_text, text)
     elif mode == "await_recon":
         await _run_recon(chat_id, update.message.reply_text, text)
     elif mode == "await_ssl":
@@ -966,37 +1222,72 @@ async def text_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     elif mode == "await_jwt":
         await _run_jwt(chat_id, update.message.reply_text, text)
     elif mode == "await_b64_enc":
-        await update.message.reply_text(
-            f"<code>{_esc(dev_tools.b64_encode(text)[:3500])}</code>",
-            parse_mode=ParseMode.HTML,
-        )
+        await update.message.reply_text(f"<code>{_esc(dev_tools.b64_encode(text)[:3500])}</code>", parse_mode=ParseMode.HTML)
     elif mode == "await_b64_dec":
         try:
             decoded = dev_tools.b64_decode(text)
-            await update.message.reply_text(
-                f"<code>{_esc(decoded[:3500])}</code>",
-                parse_mode=ParseMode.HTML,
-            )
+            await update.message.reply_text(f"<code>{_esc(decoded[:3500])}</code>", parse_mode=ParseMode.HTML)
         except Exception as exc:
             await update.message.reply_text(f"❌ {_esc(exc)}", parse_mode=ParseMode.HTML)
     elif text.startswith(("http://", "https://")):
         await _run_clean_url(chat_id, update.message.reply_text, text)
     else:
-        await update.message.reply_text(
-            t(lang, "fallback_text"),
-            reply_markup=_main_menu_keyboard(lang),
-        )
+        await update.message.reply_text(t(lang, "fallback_text"), reply_markup=_main_menu_keyboard(lang))
+
+
+async def _send_converted_image(reply_doc_fn, lang: str, raw: bytes, fmt: str) -> None:
+    db.increment_stat("images_converted")
+    out_bytes, orig_size, new_size, ext = media_tools.convert_and_compress_image(raw, target_fmt=fmt)
+    bio = BytesIO(out_bytes)
+    bio.name = f"converted.{ext}"
+    await reply_doc_fn(
+        document=bio,
+        caption=t(
+            lang,
+            "imgconv_done",
+            fmt=fmt,
+            orig=round(orig_size / 1024, 1),
+            new=round(new_size / 1024, 1),
+        ),
+        parse_mode=ParseMode.HTML,
+    )
 
 
 async def photo_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not update.message or not update.message.photo:
         return
-    lang = _lang(update.effective_chat.id)
-    db.increment_stat("qr_scanned")
+    chat_id = update.effective_chat.id
+    lang = _lang(chat_id)
+    mode = db.get_user_mode(chat_id)
+
     photo = update.message.photo[-1]
     tg_file = await photo.get_file()
     raw = bytes(await tg_file.download_as_bytearray())
 
+    if mode == "await_merge":
+        try:
+            count = pdf_tools.add_merge_item(chat_id, "image", raw)
+            await update.message.reply_text(
+                t(lang, "merge_added", count=count),
+                parse_mode=ParseMode.HTML,
+                reply_markup=_merge_keyboard(lang),
+            )
+        except Exception as exc:
+            await update.message.reply_text(f"❌ {_esc(exc)}")
+        return
+
+    if mode == "await_sticker":
+        db.set_user_mode(chat_id, "")
+        await _add_to_sticker_pack(context.bot, update.effective_user.id, chat_id, update.message.reply_text, raw)
+        return
+
+    if mode.startswith("await_imgconv:"):
+        fmt = mode.split(":", 1)[1]
+        db.set_user_mode(chat_id, "")
+        await _send_converted_image(update.message.reply_document, lang, raw, fmt)
+        return
+
+    db.increment_stat("qr_scanned")
     decoded = qr.decode_qr_from_bytes(raw)
     if not decoded:
         await update.message.reply_text(t(lang, "photo_no_qr"), parse_mode=ParseMode.HTML)
@@ -1023,7 +1314,9 @@ async def photo_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
 async def document_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not update.message or not update.message.document:
         return
-    lang = _lang(update.effective_chat.id)
+    chat_id = update.effective_chat.id
+    lang = _lang(chat_id)
+    mode = db.get_user_mode(chat_id)
     doc = update.message.document
     mime = (doc.mime_type or "").lower()
     fname = (doc.file_name or "file").lower()
@@ -1037,6 +1330,30 @@ async def document_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
 
     tg_file = await doc.get_file()
     raw = bytes(await tg_file.download_as_bytearray())
+
+    if mode == "await_merge" and (is_pdf or is_img):
+        try:
+            count = pdf_tools.add_merge_item(chat_id, "pdf" if is_pdf else "image", raw)
+            await update.message.reply_text(
+                t(lang, "merge_added", count=count),
+                parse_mode=ParseMode.HTML,
+                reply_markup=_merge_keyboard(lang),
+            )
+        except Exception as exc:
+            await update.message.reply_text(f"❌ {_esc(exc)}")
+        return
+
+    if mode == "await_sticker" and is_img:
+        db.set_user_mode(chat_id, "")
+        await _add_to_sticker_pack(context.bot, update.effective_user.id, chat_id, update.message.reply_text, raw)
+        return
+
+    if mode.startswith("await_imgconv:") and is_img:
+        fmt = mode.split(":", 1)[1]
+        db.set_user_mode(chat_id, "")
+        await _send_converted_image(update.message.reply_document, lang, raw, fmt)
+        return
+
     hashes = dev_tools.hash_bytes(raw)
 
     if is_pdf:
@@ -1089,10 +1406,38 @@ async def document_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         )
         return
 
-    # Any other file: return checksums!
     db.increment_stat("hash_queries")
-    await update.message.reply_text(
-        t(lang, "hash_result", **hashes),
+    await update.message.reply_text(t(lang, "hash_result", **hashes), parse_mode=ParseMode.HTML)
+
+
+async def voice_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    msg = update.message
+    if not msg:
+        return
+    lang = _lang(update.effective_chat.id)
+    media = msg.voice or msg.video_note or msg.audio
+    if not media:
+        return
+
+    db.increment_stat("voice_transcribed")
+    tg_file = await media.get_file()
+    raw = bytes(await tg_file.download_as_bytearray())
+    mime = getattr(media, "mime_type", None) or ("video/mp4" if msg.video_note else "audio/ogg")
+
+    try:
+        transcript = await ai_tools.transcribe_audio(raw, mime_type=mime)
+    except RuntimeError as exc:
+        if "NO_AI_KEY" in str(exc):
+            await msg.reply_text(t(lang, "voice_need_key"), parse_mode=ParseMode.HTML)
+            return
+        await msg.reply_text(f"❌ {_esc(exc)}", parse_mode=ParseMode.HTML)
+        return
+    except Exception as exc:
+        await msg.reply_text(f"❌ {_esc(exc)}", parse_mode=ParseMode.HTML)
+        return
+
+    await msg.reply_text(
+        t(lang, "voice_result", text=_esc(transcript[:3500])),
         parse_mode=ParseMode.HTML,
     )
 
@@ -1125,13 +1470,13 @@ async def inspect_forwarded_handler(update: Update, context: ContextTypes.DEFAUL
 
     if msg.sticker:
         s = msg.sticker
-        lines.append(f"\n<b>Sticker</b>")
+        lines.append("\n<b>Sticker</b>")
         lines.append(f"• <b>file_id:</b> <code>{_esc(s.file_id)}</code>")
         if s.set_name:
             lines.append(f"• <b>Pack:</b> https://t.me/addstickers/{_esc(s.set_name)}")
     elif msg.document:
         d = msg.document
-        lines.append(f"\n<b>Document</b>")
+        lines.append("\n<b>Document</b>")
         lines.append(f"• <b>Name:</b> {_esc(d.file_name or 'N/A')}")
         lines.append(f"• <b>MIME:</b> <code>{_esc(d.mime_type or 'N/A')}</code>")
         lines.append(f"• <b>Size:</b> {d.file_size or 0} bytes")
@@ -1183,6 +1528,12 @@ def register_handlers(app: Application) -> None:
     app.add_handler(CommandHandler("start", start_cmd))
     app.add_handler(CommandHandler("menu", start_cmd))
     app.add_handler(CommandHandler("help", help_cmd))
+    app.add_handler(CommandHandler("merge", merge_cmd))
+    app.add_handler(CommandHandler("sticker", sticker_cmd))
+    app.add_handler(CommandHandler("convert", convert_cmd))
+    app.add_handler(CommandHandler("remind", remind_cmd))
+    app.add_handler(CommandHandler("tr", tr_cmd))
+    app.add_handler(CommandHandler("sum", sum_cmd))
     app.add_handler(CommandHandler("newmail", newmail_cmd))
     app.add_handler(CommandHandler("inbox", inbox_cmd))
     app.add_handler(CommandHandler("burn", burn_cmd))
@@ -1202,6 +1553,7 @@ def register_handlers(app: Application) -> None:
     app.add_handler(CallbackQueryHandler(callback_handler))
     app.add_handler(InlineQueryHandler(inline_query_handler))
     app.add_handler(MessageHandler(filters.FORWARDED, inspect_forwarded_handler))
+    app.add_handler(MessageHandler(filters.VOICE | filters.VIDEO_NOTE | filters.AUDIO, voice_handler))
     app.add_handler(MessageHandler(filters.PHOTO, photo_handler))
     app.add_handler(MessageHandler(filters.Document.ALL, document_handler))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, text_handler))

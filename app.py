@@ -1,14 +1,19 @@
 """FastAPI + python-telegram-bot webhook server for Render."""
 
+import asyncio
 from contextlib import asynccontextmanager
+import html
 import logging
+import time
 from fastapi import FastAPI, HTTPException, Request
 from telegram import BotCommand, Update
+from telegram.constants import ParseMode
 from telegram.ext import Application
 
 import config
 import db
 from handlers.bot_handlers import register_handlers
+from i18n import t
 
 logging.basicConfig(
     level=logging.INFO,
@@ -17,6 +22,25 @@ logging.basicConfig(
 logger = logging.getLogger("thettoolsbot")
 
 ptb_app: Application | None = None
+
+
+async def _reminder_worker(app_instance: Application) -> None:
+    while True:
+        try:
+            due = db.get_due_reminders(int(time.time()))
+            for item in due:
+                lang = db.get_user_lang(item["chat_id"]) or "en"
+                try:
+                    await app_instance.bot.send_message(
+                        chat_id=item["chat_id"],
+                        text=t(lang, "remind_fired", note=html.escape(item["text"], quote=False)),
+                        parse_mode=ParseMode.HTML,
+                    )
+                except Exception as exc:
+                    logger.warning("Failed to send reminder %s: %s", item["id"], exc)
+        except Exception as exc:
+            logger.warning("Reminder worker error: %s", exc)
+        await asyncio.sleep(10)
 
 
 @asynccontextmanager
@@ -35,21 +59,19 @@ async def lifespan(app: FastAPI):
     await ptb_app.bot.set_my_commands(
         [
             BotCommand("start", "Open main tool menu"),
+            BotCommand("merge", "Combine photos/PDFs into one PDF"),
+            BotCommand("sticker", "Add a photo to your Telegram sticker pack"),
+            BotCommand("convert", "Convert & compress images"),
+            BotCommand("remind", "Set a reminder (e.g. /remind 30m check oven)"),
+            BotCommand("tr", "Translate text (e.g. /tr fa hello)"),
+            BotCommand("sum", "Summarize text or an article URL"),
             BotCommand("newmail", "Create a disposable temp-mail"),
             BotCommand("inbox", "Check temp-mail inbox & OTPs"),
-            BotCommand("burn", "Delete active temp-mail"),
             BotCommand("qr", "Generate a QR code"),
-            BotCommand("wifi", "Generate a Wi-Fi QR code"),
             BotCommand("clean", "Unshorten & strip link trackers"),
             BotCommand("pass", "Generate an auto-deleting password"),
             BotCommand("secret", "Create a burn-after-reading note"),
             BotCommand("rate", "Convert fiat & crypto currencies"),
-            BotCommand("recon", "Public DNS, Geo/ASN & header recon"),
-            BotCommand("ssl", "Inspect SSL cert & crt.sh subdomains"),
-            BotCommand("emailcheck", "Check MX, SPF, DMARC & disposable"),
-            BotCommand("hash", "Compute MD5/SHA hashes"),
-            BotCommand("jwt", "Decode a JWT token"),
-            BotCommand("b64", "Base64 encode/decode"),
             BotCommand("help", "Show all commands"),
         ]
     )
@@ -62,8 +84,11 @@ async def lifespan(app: FastAPI):
         )
         logger.info("Webhook set to %s", webhook_endpoint)
 
+    reminder_task = asyncio.create_task(_reminder_worker(ptb_app))
+
     yield
 
+    reminder_task.cancel()
     if ptb_app:
         await ptb_app.stop()
         await ptb_app.shutdown()

@@ -11,7 +11,7 @@ from pypdf import PdfReader, PdfWriter
 
 import db
 import i18n
-from services import dev_tools, osint_web, pdf_tools, privacy, qr, rates, tempmail
+from services import ai_tools, dev_tools, media_tools, osint_web, pdf_tools, privacy, qr, rates, reminders, tempmail
 
 
 class TestI18n(unittest.TestCase):
@@ -182,6 +182,87 @@ class TestRatesAndTempMailAndOsint(unittest.IsolatedAsyncioTestCase):
             await osint_web.inspect_ssl("not_a_domain")
         with self.assertRaises(ValueError):
             await osint_web.check_email_hygiene("invalid")
+
+
+class TestEverydayFeatures(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".db")
+        self.tmp.close()
+        self.patcher = patch.object(db, "DB_PATH", self.tmp.name)
+        self.patcher.start()
+        db.init_db()
+
+    def tearDown(self):
+        self.patcher.stop()
+        if os.path.exists(self.tmp.name):
+            os.unlink(self.tmp.name)
+
+    def test_sticker_512_resize(self):
+        img = Image.new("RGB", (1024, 512), color=(255, 0, 0))
+        buf = BytesIO()
+        img.save(buf, format="JPEG")
+        sticker_png = media_tools.prepare_sticker_png(buf.getvalue())
+        with Image.open(BytesIO(sticker_png)) as out:
+            self.assertEqual(out.format, "PNG")
+            self.assertEqual(out.mode, "RGBA")
+            self.assertEqual(max(out.size), 512)
+            self.assertEqual(out.size, (512, 256))
+
+    def test_image_convert_and_compress(self):
+        img = Image.new("RGBA", (800, 600), color=(0, 128, 255, 180))
+        buf = BytesIO()
+        img.save(buf, format="PNG")
+        out_bytes, orig_size, new_size, ext = media_tools.convert_and_compress_image(
+            buf.getvalue(), target_fmt="JPEG", quality=70
+        )
+        self.assertEqual(ext, "jpg")
+        self.assertGreater(new_size, 0)
+        with Image.open(BytesIO(out_bytes)) as out:
+            self.assertEqual(out.format, "JPEG")
+            self.assertEqual(out.mode, "RGB")
+
+    def test_photo_and_pdf_merge(self):
+        img = Image.new("RGB", (100, 100), color=(20, 40, 60))
+        img_buf = BytesIO()
+        img.save(img_buf, format="PNG")
+
+        w = PdfWriter()
+        w.add_blank_page(width=200, height=200)
+        pdf_buf = BytesIO()
+        w.write(pdf_buf)
+
+        chat_id = 999999
+        pdf_tools.clear_merge_items(chat_id)
+        self.assertEqual(pdf_tools.add_merge_item(chat_id, "image", img_buf.getvalue()), 1)
+        self.assertEqual(pdf_tools.add_merge_item(chat_id, "pdf", pdf_buf.getvalue()), 2)
+        items = pdf_tools.pop_merge_items(chat_id)
+        self.assertEqual(len(items), 2)
+
+        merged = pdf_tools.merge_items_to_pdf(items)
+        reader = PdfReader(BytesIO(merged))
+        self.assertEqual(len(reader.pages), 2)
+
+    def test_reminder_parser_and_db_firing(self):
+        self.assertEqual(reminders.parse_reminder("30m check oven"), (1800, "check oven"))
+        self.assertEqual(reminders.parse_reminder("in 2 hours to call mom"), (7200, "call mom"))
+        self.assertEqual(reminders.parse_reminder("1h30m meeting"), (5400, "meeting"))
+        with self.assertRaises(ValueError):
+            reminders.parse_reminder("hello world")
+
+        db.add_reminder(42, "take medicine", 1000)
+        due = db.get_due_reminders(1000)
+        self.assertEqual(len(due), 1)
+        self.assertEqual(due[0]["text"], "take medicine")
+        # Second poll must return empty
+        self.assertEqual(db.get_due_reminders(1005), [])
+
+    async def test_ai_fallbacks_without_key(self):
+        summary = await ai_tools.summarize_input(
+            "First important sentence about technology. Second key point about privacy. Third detail about bots."
+        )
+        self.assertIn("First important sentence", summary)
+        with self.assertRaises(RuntimeError):
+            await ai_tools.transcribe_audio(b"fake-ogg")
 
 
 if __name__ == "__main__":

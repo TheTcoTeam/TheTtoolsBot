@@ -56,6 +56,13 @@ def init_db() -> None:
                 content TEXT NOT NULL,
                 created_at INTEGER NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS reminders (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                chat_id INTEGER NOT NULL,
+                text TEXT NOT NULL,
+                remind_at INTEGER NOT NULL,
+                sent INTEGER NOT NULL DEFAULT 0
+            );
             """
         )
 
@@ -139,6 +146,36 @@ def consume_secret_note(token: str) -> Optional[str]:
             return None
         conn.execute("DELETE FROM secret_notes WHERE token = ?", (token,))
         return row["content"]
+
+
+def add_reminder(chat_id: int, text: str, remind_at: int) -> int:
+    with _connect() as conn:
+        cur = conn.execute(
+            "INSERT INTO reminders (chat_id, text, remind_at, sent) VALUES (?, ?, ?, 0)",
+            (chat_id, text, remind_at),
+        )
+        return int(cur.lastrowid)
+
+
+def get_due_reminders(now_ts: int) -> list[dict]:
+    with _connect() as conn:
+        rows = conn.execute(
+            "SELECT id, chat_id, text FROM reminders WHERE sent = 0 AND remind_at <= ?",
+            (now_ts,),
+        ).fetchall()
+        if rows:
+            ids = [(r["id"],) for r in rows]
+            conn.executemany("UPDATE reminders SET sent = 1 WHERE id = ?", ids)
+        return [dict(r) for r in rows]
+
+
+def list_user_reminders(chat_id: int) -> list[dict]:
+    with _connect() as conn:
+        rows = conn.execute(
+            "SELECT id, text, remind_at FROM reminders WHERE chat_id = ? AND sent = 0 ORDER BY remind_at ASC LIMIT 10",
+            (chat_id,),
+        ).fetchall()
+        return [dict(r) for r in rows]
 
 
 def save_mail_account(chat_id: int, address: str, password: str, token: str, account_id: str) -> None:
